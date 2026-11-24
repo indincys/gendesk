@@ -73,7 +73,7 @@ impl Review {
 
     fn prompt(&self, next_job: &str) -> String {
         let action = if self.decision.as_deref() == Some("pass") {
-            "试样已通过。沿用试样实际上传的同一份桌景裁切和布置，按配额直接续作。正式清单的 posterBatch.final 写 true，并省略 codexReview。"
+            "试样已通过。沿用试样实际上传的同一份桌景裁切和布置，按技能配额直接续作。2027 明星日历默认整套共9张，包含这1张通过试样，正式续作只补8张。正式清单的 posterBatch.final 写 true，并省略 codexReview。"
         } else {
             "试样已退回。保留该试样的同一张产品原片，从 GenDesk 换一张本批未试过的桌景，按技能重新取景并只投一张试样。清单的 posterBatch.final 写 false，并保留 codexReview 登记这个原聊天。投单后交 GenDesk 审图。"
         };
@@ -84,8 +84,8 @@ impl Review {
                 "{}\n",
                 "续作必须使用工单 ID {}。先运行 gendesk status {} 核对。已收录时沿用回执，",
                 "中断或失败按原 ID 恢复，待确认按 GenDesk 的既有流程处理。",
-                "GenDesk 命令用本轮 gendesk_review 工具提交 args 数组，",
-                "例如 [\"status\",\"工单 ID\"]。本轮 shell 用于本地写稿和读图。",
+                "本轮提供 gendesk_review 工具时用它提交 CLI args 数组，",
+                "如未提供则直接使用本机 gendesk CLI。本地写稿和读图用 shell。",
                 "新清单必须沿用该 Poster 批次，只处理这条验收结果。",
                 "若提交了新试样，由 GenDesk 的下一次验收事件唤醒，结束本轮。"
             ),
@@ -300,48 +300,69 @@ async fn resume(review: &Review, next_job: &str, binary: &Path) -> AppResult<()>
         1,
         "initialize",
         json!({
-            "clientInfo":{"name":"gendesk","version":env!("CARGO_PKG_VERSION")}
+            "clientInfo":{"name":"gendesk","version":env!("CARGO_PKG_VERSION")},
+            "capabilities":{"experimentalApi":true}
         }),
     )
     .await?;
     send(&mut stdin, json!({"method":"initialized"})).await?;
-    let opened = rpc(
+    let mut cursor = Value::Null;
+    let queued = loop {
+        let page = rpc(
+            &mut stdin,
+            &mut lines,
+            2,
+            "thread/queue/list",
+            json!({"threadId":review.thread_id,"cursor":cursor,"limit":100}),
+        )
+        .await?;
+        let queued = page["data"].as_array().is_some_and(|rows| {
+            rows.iter()
+                .any(|row| row["clientUserMessageId"] == next_job)
+        });
+        cursor = page["nextCursor"].clone();
+        if queued || cursor.is_null() {
+            break queued;
+        }
+    };
+    if !queued {
+        rpc(
+            &mut stdin,
+            &mut lines,
+            3,
+            "thread/queue/add",
+            json!({
+                "threadId":review.thread_id,"clientUserMessageId":next_job,
+                "input":[{"type":"text","text":review.prompt(next_job)}]
+            }),
+        )
+        .await?;
+    }
+    let opened = rpc_response(
         &mut stdin,
         &mut lines,
-        2,
+        4,
         "thread/resume",
         json!({
             "threadId":review.thread_id,"excludeTurns":true
         }),
     )
     .await?;
+    if opened["error"]["message"]
+        .as_str()
+        .is_some_and(|message| message.contains("already has an active writer"))
+    {
+        // The existing owner consumes the durable queue without a second writer.
+        return Ok(());
+    }
+    let opened = rpc_result(opened, "thread/resume")?;
     if opened["thread"]["id"].as_str() != Some(&review.thread_id) {
         return Err(invalid("Codex 返回了不同的聊天 ID"));
     }
-    if opened["thread"]["status"]["type"] == "active" {
-        return Err(invalid("原 Codex 聊天仍在运行，稍后恢复"));
-    }
-    let started = rpc(
-        &mut stdin,
-        &mut lines,
-        3,
-        "turn/start",
-        json!({
-            "threadId":review.thread_id,"cwd":review.cwd,
-        "approvalPolicy":"never",
-            "input":[{"type":"text","text":review.prompt(next_job)}]
-        }),
-    )
-    .await?;
-    let turn_id = started["turn"]["id"]
-        .as_str()
-        .ok_or_else(|| invalid("Codex 没有返回续作回合 ID"))?;
+    // Resuming an unloaded thread consumes its queue. Do not start a second turn.
     loop {
         let event = receive(&mut lines).await?;
-        if event["method"] == "turn/completed"
-            && event["params"]["threadId"] == review.thread_id
-            && event["params"]["turn"]["id"] == turn_id
-        {
+        if event["method"] == "turn/completed" && event["params"]["threadId"] == review.thread_id {
             let turn = &event["params"]["turn"];
             drop(stdin);
             if tokio::time::timeout(Duration::from_secs(5), child.wait())
@@ -383,14 +404,31 @@ async fn rpc(
     method: &str,
     params: Value,
 ) -> AppResult<Value> {
+    rpc_result(
+        rpc_response(stdin, lines, id, method, params).await?,
+        method,
+    )
+}
+
+fn rpc_result(reply: Value, method: &str) -> AppResult<Value> {
+    if let Some(message) = reply["error"]["message"].as_str() {
+        return Err(AppError::Internal(format!("Codex {method}：{message}")));
+    }
+    Ok(reply["result"].clone())
+}
+
+async fn rpc_response(
+    stdin: &mut ChildStdin,
+    lines: &mut Lines<BufReader<ChildStdout>>,
+    id: i64,
+    method: &str,
+    params: Value,
+) -> AppResult<Value> {
     send(stdin, json!({"id":id,"method":method,"params":params})).await?;
     loop {
         let reply = receive(lines).await?;
         if reply["id"] == id {
-            if let Some(message) = reply["error"]["message"].as_str() {
-                return Err(AppError::Internal(format!("Codex {method}：{message}")));
-            }
-            return Ok(reply["result"].clone());
+            return Ok(reply);
         }
     }
 }
@@ -562,12 +600,15 @@ mod tests {
 read -r init
 printf '%s\n' '{"id":1,"result":{}}'
 read -r initialized
+read -r list
+case "$list" in *thread/queue/list*) ;; *) exit 3 ;; esac
+printf '%s\n' '{"id":2,"result":{"data":[],"nextCursor":null}}'
+read -r queue
+case "$queue" in *thread/queue/add*codex-review-1-reject*) ;; *) exit 5 ;; esac
+printf '%s\n' '{"id":3,"result":{"queuedSubmission":{"id":"queued"}}}'
 read -r resume
 case "$resume" in *0194388e-f401-7f64-b86b-aac993e27140*) ;; *) exit 4 ;; esac
-printf '%s\n' '{"id":2,"result":{"thread":{"id":"0194388e-f401-7f64-b86b-aac993e27140"}}}'
-read -r start
-case "$start" in *codex-review-1-reject*) ;; *) exit 5 ;; esac
-printf '%s\n' '{"id":3,"result":{"turn":{"id":"1"}}}'
+printf '%s\n' '{"id":4,"result":{"thread":{"id":"0194388e-f401-7f64-b86b-aac993e27140"}}}'
 printf '%s\n' '{"method":"turn/completed","params":{"threadId":"0194388e-f401-7f64-b86b-aac993e27140","turn":{"id":"1","status":"completed"}}}'
 printf '%s\n' sent >> delivered.txt
 "#).unwrap();
@@ -616,5 +657,44 @@ printf '%s\n' sent >> delivered.txt
         let after = status(&pool, "trial").await.unwrap();
         assert!(after["deliveredAt"].is_number());
         assert!(after["lastError"].is_null());
+    }
+
+    #[tokio::test]
+    async fn an_existing_desktop_writer_receives_the_queue_and_retry_reuses_pending_input() {
+        let data = tempfile::tempdir().unwrap();
+        let (pool, _db) = crate::db::test_support::test_pool().await;
+        sqlx::query(
+            "INSERT INTO codex_reviews(task_id,batch_id,sample_job_id,poster_group_id,thread_id,cwd,
+             decision,next_attempt_at) VALUES(2,2,'trial','poster',
+             '0194388e-f401-7f64-b86b-aac993e27140',?,'pass',0)",
+        )
+        .bind(data.path().to_str().unwrap())
+        .execute(&pool).await.unwrap();
+        let bin = data.path().join("desktop-owner");
+        std::fs::write(
+            &bin,
+            r#"#!/bin/sh
+read -r init
+printf '%s\n' '{"id":1,"result":{}}'
+read -r initialized
+read -r list
+printf '%s\n' '{"id":2,"result":{"data":[{"clientUserMessageId":"codex-review-2-pass"}]}}'
+read -r resume
+case "$resume" in *thread/resume*) ;; *) exit 4 ;; esac
+printf '%s\n' '{"id":4,"error":{"code":-32600,"message":"thread already has an active writer"}}'
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let event: Review = sqlx::query_as("SELECT * FROM codex_reviews")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert!(event.prompt("codex-review-2-pass").contains("共9张"));
+        assert!(event.prompt("codex-review-2-pass").contains("只补8张"));
+        deliver(&pool, event, &bin).await.unwrap();
+        let recorded = status(&pool, "trial").await.unwrap();
+        assert!(recorded["deliveredAt"].is_number(), "{recorded}");
+        assert!(recorded["lastError"].is_null());
     }
 }

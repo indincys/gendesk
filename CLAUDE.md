@@ -34,7 +34,7 @@ posterType），对不上转 hold 不生图，`gendesk poster bind / backfill` �
 | --------------------- | -------------------------------------------------------------------------- |
 | 启动双端开发                | `pnpm tauri dev`                                                           |
 | Agent 投单（CLI 测试）  | `pnpm gendesk submit --manifest <清单.json>` · `pnpm test:cli`；见 `docs/命令行生图接入.md` |
-| **全门禁（CI 镜像，提交前必跑）**  | `pnpm check`                                                               |
+| **全门禁（合并或发布前跑一次）**  | `pnpm check`                                                               |
 | 前端类型检查 / 单测 / lint 修复 | `pnpm typecheck` · `pnpm test` · `pnpm lint:fix`                           |
 | 架构铁律检查                | `pnpm guardrails`                                                          |
 | Rust 测试 / 静态检查        | `cd src-tauri && cargo test` · `cargo clippy --all-targets -- -D warnings` |
@@ -307,7 +307,7 @@ VIP 同规格**贵 5.5 倍**（8 vs 44
 `pnpm check` 9 步（guardrails · Biome ci · tsc strict · vitest · vite build · cargo fmt ·
 clippy -D warnings · cargo test 含 bindings 同步 · cargo check），与
 `.github/workflows/check.yml` 互为镜像；`lefthook.yml` 是它的秒级子集，装了 pre-commit
-也仍需在提交前跑全门禁。CI 另有覆盖率闸门（纯逻辑 ≥ 85% 行，命令层/控制通道/外部进程封装经
+时只做快速检查。迭代时跑受影响测试，合并或发布前在后台跑一次全门禁。CI 另有覆盖率闸门（纯逻辑 ≥ 85% 行，命令层/控制通道/外部进程封装经
 `--ignore-filename-regex` 排除）与每周 `cargo audit`。
 
 sqlx 用运行时校验查询（`query`/`query_as`），SQL 由针对临时库的 `cargo test` 集成测试覆盖

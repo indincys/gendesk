@@ -1,6 +1,8 @@
 # GenDesk
 
-修改代码前阅读 [CLAUDE.md](CLAUDE.md)，遵守 Rust 业务边界、单写者、类型化 IPC 和测试约束。一个任务一个分支，`pnpm check` 全绿后直接合入 main 并推送，不走 PR。新迁移默认只做加法，破坏性改动要抬高 `reader_floor`（见 CLAUDE.md「启动升级保护」）。
+修改代码前阅读 [CLAUDE.md](CLAUDE.md)，遵守 Rust 业务边界、单写者、类型化 IPC 和测试约束。一个任务一个分支。迭代和提交时只跑相关测试与快速检查，合入 main 或发布前在后台跑一次 `pnpm check`，失败修正后只重跑相关项。合入后推送，不走 PR。新迁移默认只做加法，破坏性改动要抬高 `reader_floor`（见 CLAUDE.md「启动升级保护」）。
+
+Rust 开发沿用项目的精简 dev 配置。每次 Rust 开发收尾，等本工作区的编译、测试及 Tauri 开发进程结束后运行 `pnpm cache:dev --trim`。它只在本工作区的 `src-tauri/target/debug` 超出 8 GiB 时清理，平时继续复用已编译的依赖。
 
 ## 外部 Agent 生图
 
@@ -13,4 +15,4 @@
 - 外部成图验收：Codex 等已生成的图用 gendesk import --manifest（生图清单每条多写 result），不调用生图、直接进待验收；参考图写实际用的那几张，不写分类随机抽。见规范第 9 节。
 - 同一套先试样再续做时，`submit` 和 `import` 都从试样清单按第 9 节声明同一个 Poster 批次。`note` 写具体主题和阶段，方便在审图页认批次。
 - 图生视频改写：gendesk v2v pending 取条目，写好后 gendesk v2v rewrite --file <结果>；不调用 dreamina。
-- CLI 校验用 pnpm test:cli；提交前全门禁 pnpm check。
+- CLI 校验用 pnpm test:cli。

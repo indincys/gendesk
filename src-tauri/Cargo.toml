@@ -125,6 +125,11 @@ expect_used = "deny"
 panic = "deny"
 # 允许在测试中使用（通过 #[cfg(test)] 模块的 allow 局部放开）
 
+# 开发和测试复用已编译的依赖，保留回溯行号。test 默认继承 dev。
+[profile.dev]
+incremental = false
+debug = "line-tables-only"
+
 [profile.release]
 codegen-units = 1
 lto = true

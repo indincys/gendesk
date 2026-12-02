@@ -8,10 +8,13 @@ Windows 10/11（x64）与 macOS 12+（Apple Silicon）双端，Tauri 2 + React 1
 ```bash
 pnpm install
 pnpm tauri dev          # 启动桌面应用（前端 + Rust）
-pnpm check              # 全门禁（提交前必跑，= CI 镜像）
+pnpm check              # 合并或发布前跑一次全门禁
+pnpm cache:dev          # 查看当前工作区的 Rust 开发缓存
 ```
 
 架构约定与铁律见 [CLAUDE.md](CLAUDE.md)。
+
+开发和测试保留回溯行号，关闭 Rust 增量编译，第三方依赖可跨构建复用。收尾时等开发进程和测试退出，运行 `pnpm cache:dev --trim`，超过 8 GiB 才清本工作区的开发缓存。macOS 直接调用 Cargo 时，如果本机安装了不同版本的 Xcode 和 Command Line Tools，可先执行 `export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"` 选用当前 Xcode 的 SDK。
 
 ## 审稿后自动化
 

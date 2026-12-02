@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
 # ============================================================================
 # check.sh —— 本地一键全门禁，是 CI check.yml 的完整镜像（执行计划 §1.6）。
-# 提交前跑它 == 预演 CI。任一步失败即整体失败。
+# 合并或发布前跑一次。任一步失败即整体失败。
 # ============================================================================
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+if [[ $(uname -s) == Darwin && -z ${SDKROOT:-} ]]; then
+  SDKROOT=$(xcrun --sdk macosx --show-sdk-path)
+  export SDKROOT
+fi
 
 step() { echo ""; echo "════════ $1 ════════"; }
 
@@ -43,3 +48,4 @@ step "9/9 Rust check（Tauri 侧可编译）"
 
 echo ""
 echo "✓ 全部门禁通过（本地镜像 == CI）"
+bash scripts/dev-cache.sh || echo "暂时无法统计开发缓存，可在工作区空闲时运行 pnpm cache:dev。" >&2

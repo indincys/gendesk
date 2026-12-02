@@ -28,6 +28,7 @@
     "typecheck": "tsc --noEmit",
     "guardrails": "bash scripts/guardrails.sh",
     "bindings": "cd src-tauri && cargo test --lib export_bindings",
+    "cache:dev": "bash scripts/dev-cache.sh",
     "check": "bash scripts/check.sh"
   },
   "dependencies": {
